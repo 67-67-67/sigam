@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Klavera Master — Die Klavier-App</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;700&display=swap');
+        
+        :root {
+            --bg: #0f172a; --card: #1e293b; --accent: #38bdf8;
+            --success: #22c55e; --danger: #ef4444; --text: #f8fafc;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Poppins', sans-serif; background: var(--bg); color: var(--text); overflow: hidden; }
+
+        /* Navigation */
+        nav { display: flex; justify-content: center; gap: 20px; padding: 15px; background: var(--card); border-bottom: 1px solid #334155; }
+        .nav-item { cursor: pointer; padding: 8px 16px; border-radius: 20px; transition: 0.3s; font-weight: 500; color: #94a3b8; }
+        .nav-item.active { background: var(--accent); color: white; }
+
+        .screen { display: none; height: calc(100vh - 70px); padding: 20px; }
+        .screen.active { display: flex; flex-direction: column; }
+
+        /* Game Area */
+        #game-container { position: relative; flex-grow: 1; background: #020617; border-radius: 12px; overflow: hidden; margin-bottom: 20px; border: 2px solid #1e293b; }
+        .lane-container { display: flex; height: 100%; position: relative; }
+        .lane { flex: 1; border-right: 1px solid #1e293b66; position: relative; }
+        .falling-note { position: absolute; width: 80%; left: 10%; background: var(--accent); border-radius: 8px; box-shadow: 0 0 15px var(--accent); animation: fall linear forwards; }
+        
+        @keyframes fall {
+            from { top: -100px; }
+            to { top: 100%; }
+        }
+
+        .hit-line { position: absolute; bottom: 40px; width: 100%; height: 4px; background: rgba(255,255,255,0.2); z-index: 10; pointer-events: none; }
+
+        /* Controls Area */
+        .controls { display: flex; align-items: center; justify-content: space-between; background: var(--card); padding: 15px; border-radius: 12px; gap: 20px; }
+        .btn { padding: 10px 20px; border-radius: 8px; border: none; font-weight: 600; cursor: pointer; transition: 0.2s; }
+        .btn-primary { background: var(--accent); color: #000; }
+        .btn-stop { background: var(--danger); color: white; }
+
+        /* Piano */
+        .piano-wrapper { height: 150px; display: flex; justify-content: center; padding-bottom: 10px; }
+        .piano { display: flex; position: relative; }
+        .wk { width: 40px; height: 120px; background: white; border: 1px solid #ddd; border-radius: 0 0 4px 4px; position: relative; z-index: 1; }
+        .bk { width: 26px; height: 75px; background: #111; position: absolute; top: 0; z-index: 2; border-radius: 0 0 2px 2px; }
+        .key-active { background: var(--success) !important; transform: translateY(2px); box-shadow: 0 5px 15px var(--success); }
+
+        /* Song List */
+        .song-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 15px; }
+        .song-card { background: var(--card); padding: 20px; border-radius: 12px; cursor: pointer; border: 2px solid transparent; transition: 0.3s; }
+        .song-card:hover { border-color: var(--accent); transform: translateY(-5px); }
+        
+        .speed-control { display: flex; align-items: center; gap: 10px; }
+        input[type="range"] { accent-color: var(--accent); }
+    </style>
+</head>
+<body>
+
+<nav>
+    <div class="nav-item active" onclick="showScreen('learn')">🏠 Lernen</div>
+    <div class="nav-item" onclick="showScreen('free')">🎹 Freies Spiel</div>
+    <div class="nav-item" onclick="showScreen('stats')">📊 Fortschritt</div>
+</nav>
+
+<div id="screen-learn" class="screen active">
+    <div class="song-grid" id="song-list">
+        </div>
+    <div id="game-area" style="display: none; flex-direction: column; flex-grow: 1;">
+        <div id="game-container">
+            <div class="hit-line"></div>
+            <div class="lane-container" id="lanes"></div>
+        </div>
+        <div class="controls">
+            <div class="speed-control">
+                <span>Tempo:</span>
+                <input type="range" id="speedRange" min="1" max="5" step="0.5" value="2" onchange="updateSpeed()">
+                <span id="speedVal">2x</span>
+            </div>
+            <div id="current-info">Song: <span id="songName">---</span></div>
+            <button class="btn btn-stop" onclick="exitSong()">Beenden</button>
+        </div>
+    </div>
+</div>
+
+<div id="screen-free" class="screen">
+    <div class="display-card" style="text-align: center; background: var(--card); padding: 40px; border-radius: 20px;">
+        <h2 style="font-size: 14px; color: var(--accent);">ERKANNTE NOTE</h2>
+        <div id="detected-note" style="font-size: 80px; font-weight: 800;">—</div>
+        <div id="detected-freq">0 Hz</div>
+        <button class="btn btn-primary" style="margin-top: 20px;" id="micBtn" onclick="toggleMic()">🎤 Mikrofon starten</button>
+    </div>
+</div>
+
+<div class="piano-wrapper">
+    <div class="piano" id="piano"></div>
+</div>
+
+<script>
+    const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+    const SONGS = [
+        { name: "Ode an die Freude", notes: ["E4","E4","F4","G4","G4","F4","E4","D4","C4","C4","D4","E4","E4","D4","D4"] },
+        { name: "Für Elise", notes: ["E5","D#5","E5","D#5","E5","B4","D5","C5","A4"] },
+        { name: "Hänschen Klein", notes: ["G4","E4","E4","F4","D4","D4","C4","D4","E4","F4","G4","G4","G4"] },
+        { name: "Jingle Bells", notes: ["E4","E4","E4","E4","E4","E4","E4","G4","C4","D4","E4"] },
+        { name: "Star Wars", notes: ["C4","C4","C4","G4","G4","F4","E4","D4","C5","G4"] }
+    ];
+
+    let currentSpeed = 2;
+    let audioCtx, analyser, dataArray;
+    let isRunning = false;
+    let activeGameNotes = [];
+
+    // Init App
+    function init() {
+        buildPiano();
+        renderSongs();
+    }
+
+    function showScreen(id) {
+        document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+        document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+        document.getElementById(`screen-${id}`).classList.add('active');
+        event.target.classList.add('active');
+        if(id === 'learn') exitSong();
+    }
+
+    function buildPiano() {
+        const piano = document.getElementById('piano');
+        let whiteCount = 0;
+        for (let m = 60; m <= 84; m++) {
+            const name = NOTE_NAMES[m % 12];
+            const isBlack = name.includes('#');
+            if (!isBlack) {
+                const key = document.createElement('div');
+                key.className = 'wk';
+                key.id = `midi-${m}`;
+                key.dataset.note = name + (Math.floor(m/12)-1);
+                piano.appendChild(key);
+                
+                if (NOTE_NAMES[(m+1)%12].includes('#')) {
+                    const bkey = document.createElement('div');
+                    bkey.className = 'bk';
+                    bkey.id = `midi-${m+1}`;
+                    bkey.style.left = `${(whiteCount * 40) + 26}px`;
+                    piano.appendChild(bkey);
+                }
+                whiteCount++;
+            }
+        }
+    }
+
+    function renderSongs() {
+        const list = document.getElementById('song-list');
+        list.innerHTML = SONGS.map((song, i) => `
+            <div class="song-card" onclick="startSong(${i})">
+                <h3>${song.name}</h3>
+                <p style="color: #64748b; font-size: 12px;">${song.notes.length} Noten</p>
+            </div>
+        `).join('');
+    }
+
+    function updateSpeed() {
+        currentSpeed = document.getElementById('speedRange').value;
+        document.getElementById('speedVal').textContent = currentSpeed + 'x';
+    }
+
+    async function startSong(idx) {
+        document.getElementById('song-list').style.display = 'none';
+        document.getElementById('game-area').style.display = 'flex';
+        document.getElementById('songName').textContent = SONGS[idx].name;
+        
+        if (!isRunning) await toggleMic();
+        
+        let noteIndex = 0;
+        const gameInterval = setInterval(() => {
+            if (noteIndex < SONGS[idx].notes.length) {
+                spawnNote(SONGS[idx].notes[noteIndex]);
+                noteIndex++;
+            } else {
+                clearInterval(gameInterval);
+            }
+        }, 1500 / currentSpeed);
+    }
+
+    function spawnNote(noteName) {
+        const container = document.getElementById('game-container');
+        const noteEl = document.createElement('div');
+        noteEl.className = 'falling-note';
+        noteEl.style.height = '40px';
+        
+        // Finde Lane basierend auf Note
+        const midi = noteNameToMidi(noteName);
+        const pianoWidth = document.getElementById('piano').offsetWidth;
+        const keyEl = document.getElementById(`midi-${midi}`);
+        if(keyEl) {
+            const offset = keyEl.offsetLeft;
+            noteEl.style.left = offset + 'px';
+            noteEl.style.width = keyEl.offsetWidth + 'px';
+        }
+
+        noteEl.style.animationDuration = `${4 / currentSpeed}s`;
+        container.appendChild(noteEl);
+
+        const noteObj = { el: noteEl, midi: midi, hit: false };
+        activeGameNotes.push(noteObj);
+
+        noteEl.onanimationend = () => {
+            noteEl.remove();
+            activeGameNotes = activeGameNotes.filter(n => n !== noteObj);
+        };
+    }
+
+    function noteNameToMidi(name) {
+        const m = name.match(/^([A-G]#?)(\d)$/);
+        return (parseInt(m[2]) + 1) * 12 + NOTE_NAMES.indexOf(m[1]);
+    }
+
+    async function toggleMic() {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            audioCtx = new AudioContext();
+            const source = audioCtx.createMediaStreamSource(stream);
+            analyser = audioCtx.createAnalyser();
+            analyser.fftSize = 2048;
+            source.connect(analyser);
+            dataArray = new Float32Array(analyser.fftSize);
+            isRunning = true;
+            if(document.getElementById('micBtn')) document.getElementById('micBtn').textContent = "⏹ Stoppen";
+            processAudio();
+        } catch (e) { alert("Mikrofon erforderlich!"); }
+    }
+
+    function processAudio() {
+        if (!isRunning) return;
+        requestAnimationFrame(processAudio);
+        analyser.getFloatTimeDomainData(dataArray);
+        const pitch = autoCorrelate(dataArray, audioCtx.sampleRate);
+        
+        if (pitch !== -1) {
+            const midi = Math.round(12 * Math.log2(pitch / 440) + 69);
+            const name = NOTE_NAMES[midi % 12] + (Math.floor(midi/12)-1);
+            
+            document.getElementById('detected-note').textContent = name;
+            
+            // Highlight Piano
+            const key = document.getElementById(`midi-${midi}`);
+            if(key) {
+                key.classList.add('key-active');
+                setTimeout(() => key.classList.remove('key-active'), 200);
+            }
+
+            // Check Hit
+            activeGameNotes.forEach(note => {
+                const rect = note.el.getBoundingClientRect();
+                const hitLineY = document.querySelector('.hit-line').getBoundingClientRect().top;
+                
+                if (midi === note.midi && !note.hit && Math.abs(rect.bottom - hitLineY) < 50) {
+                    note.hit = true;
+                    note.el.style.background = "var(--success)";
+                    note.el.style.boxShadow = "0 0 30px var(--success)";
+                }
+            });
+        }
+    }
+
+    function autoCorrelate(buf, sampleRate) {
+        let SIZE = buf.length;
+        let rms = 0;
+        for (let i=0; i<SIZE; i++) rms += buf[i]*buf[i];
+        if (Math.sqrt(rms/SIZE) < 0.015) return -1;
+
+        let r1 = 0, r2 = SIZE - 1, thres = 0.2;
+        for (let i=0; i<SIZE/2; i++) if (Math.abs(buf[i]) < thres) { r1 = i; break; }
+        for (let i=1; i<SIZE/2; i++) if (Math.abs(buf[SIZE-i]) < thres) { r2 = SIZE-i; break; }
+        buf = buf.slice(r1, r2);
+        SIZE = buf.length;
+
+        let c = new Float32Array(SIZE).fill(0);
+        for (let i=0; i<SIZE; i++)
+            for (let j=0; j<SIZE-i; j++)
+                c[i] = c[i] + buf[j]*buf[j+i];
+
+        let d=0; while (c[d]>c[d+1]) d++;
+        let maxval = -1, maxpos = -1;
+        for (let i=d; i<SIZE; i++) {
+            if (c[i] > maxval) {
+                maxval = c[i];
+                maxpos = i;
+            }
+        }
+        return sampleRate / maxpos;
+    }
+
+    function exitSong() {
+        document.getElementById('song-list').style.display = 'grid';
+        document.getElementById('game-area').style.display = 'none';
+        activeGameNotes.forEach(n => n.el.remove());
+        activeGameNotes = [];
+    }
+
+    init();
+</script>
+</body>
+</html>
